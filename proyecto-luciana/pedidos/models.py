@@ -97,7 +97,8 @@ class Pedido(models.Model):
         choices=(
             ('pendiente', 'pendiente'),
             ('devuelta', 'devuelta'),
-            ('descontada', 'descontada')
+            ('descontada', 'descontada'),
+            ('recibida', 'recibida')
         ),
         default='pendiente'
     )

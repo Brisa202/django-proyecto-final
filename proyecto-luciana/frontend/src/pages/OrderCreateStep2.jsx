@@ -1150,8 +1150,9 @@ export default function OrderCreateStep2() {
                   style={styles.select}
                 >
                   <option value="pendiente">Pendiente</option>
-                  <option value="depositada">Monto/Documento Recibido</option>
-                  <option value="devuelta">Devuelto</option>
+                  <option value="recibida">Recibida</option>
+                  <option value="devuelta">Devuelta</option>
+                  <option value="descontada">Descontada</option>
                 </select>
               </div>
 

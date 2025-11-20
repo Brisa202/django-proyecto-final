@@ -20,15 +20,6 @@ const money = (n) =>
     maximumFractionDigits: 2,
   })}`;
 
-// Zonas de entrega
-const ZONAS_ENTREGA = [
-  { value: 'Zona Macrocentro', label: 'Zona Macrocentro', costo: 2800 },
-  { value: 'Zona Norte', label: 'Zona Norte', costo: 3000 },
-  { value: 'Zona Oeste', label: 'Zona Oeste', costo: 4000 },
-  { value: 'Zona Este', label: 'Zona Este', costo: 5000 },
-  { value: 'Zona Sur', label: 'Zona Sur', costo: 5500 },
-];
-
 export default function FacturaPDF() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -79,7 +70,7 @@ export default function FacturaPDF() {
     };
 
     fetchPedido();
-  }, [pedidoId]);
+  }, [pedidoId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const facturaNumero = useMemo(() => {
     if (!pedidoId) return '—';
@@ -115,32 +106,17 @@ export default function FacturaPDF() {
     return lineItems.reduce((acc, it) => acc + calcularSubtotalItem(it), 0);
   }, [lineItems, pedido]);
 
+  // Tipo de entrega y zona (solo informativa)
   const tipoEntrega = pedido?.tipo_entrega || 'retiro';
   const zonaEntrega = pedido?.zona_entrega || '';
-  
-  useEffect(() => {
-    if (pedido) {
-      console.log('📦 Datos del pedido:', {
-        tipo_entrega: pedido.tipo_entrega,
-        zona_entrega: pedido.zona_entrega,
-        total: pedido.total
-      });
-    }
-  }, [pedido]);
-  
-  const costoFlete = useMemo(() => {
-    if (tipoEntrega !== 'envio' || !zonaEntrega) {
-      console.log('❌ No hay flete:', { tipoEntrega, zonaEntrega });
-      return 0;
-    }
-    const zona = ZONAS_ENTREGA.find(z => z.value === zonaEntrega);
-    console.log('✅ Flete encontrado:', zona);
-    return zona ? zona.costo : 0;
-  }, [tipoEntrega, zonaEntrega]);
+
+  // AHORA: costo de flete viene directamente del pedido (backend)
+  const costoFlete = Number(pedido?.costo_flete || 0);
 
   const totalConFlete = subtotalProductos + costoFlete;
 
   const senia = Number(pedido?.senia || 0);
+  // Si el backend ya guarda total, se respeta. Si no, se usa subtotal + flete.
   const total = Number(pedido?.total || totalConFlete || 0);
   const saldo = total - senia;
 
@@ -509,6 +485,11 @@ export default function FacturaPDF() {
                         {tipoEntrega === 'envio' ? 'Entrega' : 'Retiro'}
                       </span>
                     </p>
+                    {zonaEntrega && (
+                      <p style={{ margin: '2px 0' }}>
+                        <strong>Zona / referencia:</strong> {zonaEntrega}
+                      </p>
+                    )}
                     <p style={{ margin: '2px 0' }}>
                       <strong>Estado del pedido:</strong>{' '}
                       <span style={{ textTransform: 'capitalize' }}>
@@ -661,7 +642,7 @@ export default function FacturaPDF() {
                           </tr>
                         )}
 
-                        {/* Fila de FLETE */}
+                        {/* Fila de FLETE: ahora solo si hay costo_flete > 0 */}
                         {tipoEntrega === 'envio' && costoFlete > 0 && (
                           <tr
                             style={{
@@ -673,7 +654,7 @@ export default function FacturaPDF() {
                               <Truck size={14} color="#4338ca" />
                             </td>
                             <td style={{ padding: '6px 10px', fontWeight: 600 }}>
-                              Flete - {zonaEntrega || 'Entrega a domicilio'}
+                              Flete a domicilio
                             </td>
                             <td
                               style={{
@@ -867,7 +848,7 @@ export default function FacturaPDF() {
                             gap: 6 
                           }}>
                             <Truck size={14} />
-                            Flete - {zonaEntrega}
+                            Flete a domicilio
                           </span>
                           <span style={{ fontWeight: 600, fontSize: 13, color: '#4338ca' }}>
                             {money(costoFlete)}
@@ -1090,6 +1071,7 @@ export default function FacturaPDF() {
     </Layout>
   );
 }
+
 
 
 
