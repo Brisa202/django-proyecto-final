@@ -1,8 +1,10 @@
 from django.db import models
 from decimal import Decimal
 from datetime import timedelta, datetime, timezone
+from django.db.models import Sum
 from clientes.models import Cliente
 from productos.models import Producto
+
 
 class Pedido(models.Model):
     # ------------------- Pedido / estados -------------------
@@ -13,13 +15,11 @@ class Pedido(models.Model):
         ('entregado', 'entregado'),
     )
 
-    # 👉 Tipo de entrega
+    # Tipo de entrega
     TIPO_ENTREGA = (
         ('retiro', 'Retira en el local'),
         ('envio', 'Envío a domicilio'),
     )
-
-    # ❌ zona_entrega eliminado
 
     # Costo del flete (el admin lo escribirá a mano)
     costo_flete = models.DecimalField(max_digits=12, decimal_places=2, default=0)
@@ -38,7 +38,7 @@ class Pedido(models.Model):
     fecha_hora_evento = models.DateTimeField(null=True, blank=True)
     fecha_hora_devolucion = models.DateTimeField(null=True, blank=True)
 
-    # 👉 CAMPOS DE ENTREGA
+    # CAMPOS DE ENTREGA
     tipo_entrega = models.CharField(
         max_length=20,
         choices=TIPO_ENTREGA,
@@ -58,10 +58,11 @@ class Pedido(models.Model):
 
     # ------------------- Montos base -------------------
     total = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    
+    # ⚠️ DEPRECADO - Estos campos ya NO se usan, los pagos están en modelo Pago
+    # Se mantienen por compatibilidad pero NO grabar datos nuevos acá
     senia = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     forma_pago = models.CharField(max_length=40, blank=True)
-
-    # ------------------- Comprobante de SEÑA -------------------
     comprobante_url = models.URLField(blank=True)
     comprobante_file = models.ImageField(
         upload_to='comprobantes/senia/',
@@ -131,21 +132,113 @@ class Pedido(models.Model):
 
     creado_en = models.DateTimeField(auto_now_add=True)
 
-    # ------------------- Propiedades útiles -------------------
-    @property
-    def total_cargos(self):
-        return Decimal('0')
-
+    # ------------------- PROPIEDADES DE PAGOS (NUEVAS) -------------------
+    
     @property
     def total_pagos(self):
-        return Decimal('0')
+        """
+        Suma TODOS los pagos de tipo SENIA y SALDO asociados a este pedido.
+        Consulta la tabla Pago en lugar del campo obsoleto 'senia'.
+        """
+        pagos = self.pagos.filter(
+            tipo_pago__in=['SENIA', 'SALDO'],
+            sentido='INGRESO'
+        ).aggregate(total=Sum('monto'))['total']
+        return pagos or Decimal('0')
+
+    @property
+    def saldo_pendiente(self):
+        """
+        Saldo pendiente = Total del pedido - Pagos realizados
+        NO incluye la garantía porque es un concepto aparte.
+        
+        Ejemplo:
+        - Pedido: $1000
+        - Pagó seña: $300
+        - Saldo pendiente: $700
+        """
+        return max(
+            self.total - self.total_pagos,
+            Decimal('0')
+        )
 
     @property
     def saldo(self):
+        """Alias por compatibilidad con código existente"""
+        return self.saldo_pendiente
+
+    @property
+    def garantia_pagada(self):
+        """Cuánto se ha pagado de la garantía"""
+        pagos = self.pagos.filter(
+            tipo_pago='GARANTIA',
+            sentido='INGRESO'
+        ).aggregate(total=Sum('monto'))['total']
+        return pagos or Decimal('0')
+
+    @property
+    def garantia_saldo_pendiente(self):
+        """
+        Cuánto falta pagar de la garantía.
+        
+        Ejemplo:
+        - Garantía: $150
+        - Pagó: $100
+        - Falta: $50
+        """
+        if self.garantia_monto == 0:
+            return Decimal('0')
+        
         return max(
-            self.total + self.total_cargos - (self.senia + self.total_pagos),
+            self.garantia_monto - self.garantia_pagada,
             Decimal('0')
         )
+
+    @property
+    def total_a_pagar(self):
+        """
+        Total que el cliente debe pagar = Pedido + Garantía.
+        
+        Ejemplo:
+        - Pedido: $1000
+        - Garantía: $150
+        - Total a pagar: $1150
+        """
+        return self.total + self.garantia_monto
+
+    @property
+    def saldo_total_pendiente(self):
+        """
+        Saldo pendiente total incluyendo pedido Y garantía.
+        Este es el número que debe mostrarse en Caja/Pagos.
+        
+        Ejemplo:
+        - Pedido: $1000, pagó $300 → falta $700
+        - Garantía: $150, pagó $0 → falta $150
+        - Saldo total pendiente: $850
+        """
+        return self.saldo_pendiente + self.garantia_saldo_pendiente
+
+    @property
+    def esta_totalmente_pagado(self):
+        """True si el pedido y la garantía están 100% pagados"""
+        return self.saldo_total_pendiente == 0
+
+    @property
+    def porcentaje_pagado(self):
+        """Porcentaje del total que se ha pagado (pedido + garantía)"""
+        if self.total_a_pagar == 0:
+            return Decimal('100')
+        
+        pagado = self.total_pagos + self.garantia_pagada
+        return (pagado / self.total_a_pagar * 100).quantize(Decimal('0.01'))
+
+    # ------------------- Propiedades útiles (existentes) -------------------
+    
+    @property
+    def total_cargos(self):
+        """Cargos adicionales (ej: flete, extras)"""
+        return self.costo_flete
 
     @property
     def garantia_comprobante_provisto(self) -> bool:
@@ -167,9 +260,8 @@ class Pedido(models.Model):
     def __str__(self):
         return f"Pedido #{self.pk} — {self.cliente}"
 
-    # ❌ función calcular_costo_flete eliminada
-
     def calcular_garantia(self):
+        """Calcula automáticamente la garantía como 15% del total"""
         if self.garantia_monto == 0:
             self.garantia_monto = self.total * Decimal('0.15')
         self.save()

@@ -41,6 +41,22 @@ class EntregaViewSet(viewsets.ModelViewSet):
             qs = qs.filter(alquiler_id=alquiler_id)
         return qs
 
+    def create(self, request, *args, **kwargs):
+        alquiler_id = request.data.get('alquiler')
+        
+        # Verificar si ya existe una entrega para este alquiler
+        if alquiler_id and Entrega.objects.filter(alquiler_id=alquiler_id).exists():
+            return Response(
+                {
+                    'error': 'Ya existe una entrega registrada para este alquiler.',
+                    'detail': f'El alquiler #{alquiler_id} ya tiene una entrega asociada.'
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        # Si no existe, continuar con la creación normal
+        return super().create(request, *args, **kwargs)
+
 
 class DetEntregaViewSet(viewsets.ModelViewSet):
     queryset = DetEntrega.objects.select_related('entrega', 'empleado')

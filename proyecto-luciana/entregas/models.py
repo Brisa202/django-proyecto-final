@@ -50,6 +50,12 @@ class Entrega(models.Model):
         verbose_name = 'Entrega'
         verbose_name_plural = 'Entregas'
         ordering = ['-fecha_hora_entrega', '-id_entrega']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['alquiler'],
+                name='unique_entrega_per_alquiler'
+            )
+        ]
 
     def __str__(self):
         return f"Entrega #{self.id_entrega} - Alquiler {self.alquiler_id}"
@@ -70,7 +76,6 @@ class DetEntrega(models.Model):
         related_name='detalles_entrega'
     )
 
-    # Si tu DER lo pide, lo dejamos. Si ves que no aplica, se puede remover.
     cantidad_entregada = models.PositiveIntegerField(default=0)
 
     class Meta:

@@ -71,9 +71,9 @@ WSGI_APPLICATION = 'myproject.wsgi.application'
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.mysql',
-        'NAME': 'proyecto_hollywood',
+        'NAME': 'hollywoodp',
         'USER': 'root',
-        'PASSWORD': 'brisa123456789',
+        'PASSWORD': 'luci123',
         'HOST': 'localhost',
         'PORT': '3306',
     }

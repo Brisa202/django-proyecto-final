@@ -16,7 +16,8 @@ def crear_pedido_y_alquiler(
     items,
     fecha_hora_evento,
     fecha_hora_devolucion,
-    senia=Decimal("0"),
+    # ✅ MANTENER estos parámetros para recibirlos del frontend
+    senia=None,
     forma_pago=None,
     comprobante_url=None,
     comprobante_file=None,
@@ -24,6 +25,8 @@ def crear_pedido_y_alquiler(
     """
     Crea Pedido + Detalles, reserva stock, calcula total
     y genera el Alquiler espejo con sus ítems.
+    
+    IMPORTANTE: La seña se registra en el modelo Pago, NO en pedido.senia
     """
     if fecha_hora_devolucion <= fecha_hora_evento:
         raise ValidationError("La devolución debe ser posterior al evento.")
@@ -31,7 +34,9 @@ def crear_pedido_y_alquiler(
     cliente = Cliente.objects.get(pk=cliente_id)
     productos = Producto.objects.in_bulk([it["producto_id"] for it in items])
 
-    # Validar disponibilidad rápida (stock_disponible actual)
+    # ============================================
+    # VALIDAR DISPONIBILIDAD
+    # ============================================
     for it in items:
         p = productos.get(it["producto_id"])
         if not p:
@@ -43,41 +48,54 @@ def crear_pedido_y_alquiler(
                 f"Sin stock disponible para {p.nombre}. Disponible: {p.stock_disponible}"
             )
 
-    # Crear Pedido
+    # ============================================
+    # CREAR PEDIDO (SIN SEÑA EN EL MODELO)
+    # ============================================
     pedido = Pedido(
         cliente=cliente,
         fecha_hora_evento=fecha_hora_evento,
         fecha_hora_devolucion=fecha_hora_devolucion,
-        senia=senia or 0,
-        forma_pago=forma_pago or "",
+        # ❌ NO grabar seña acá, irá al modelo Pago
+        # senia=0,  # dejar en 0 o eliminar
+        # forma_pago="",  # no usar
     )
-    if comprobante_url:
-        pedido.comprobante_url = comprobante_url
-    if comprobante_file:
-        pedido.comprobante_file = comprobante_file
+    
+    # ⚠️ OPCIONAL: Si quieres mantener compatibilidad temporal
+    # puedes grabar los datos también en el pedido:
+    # pedido.senia = senia or 0
+    # pedido.forma_pago = forma_pago or ""
+    # if comprobante_url:
+    #     pedido.comprobante_url = comprobante_url
+    # if comprobante_file:
+    #     pedido.comprobante_file = comprobante_file
+    
     pedido.save()
 
-    # 🔧 FIX: Usar precio_unit de los items, o p.precio como fallback
+    # ============================================
+    # CREAR DETALLES Y CALCULAR TOTAL
+    # ============================================
     total = Decimal("0")
     for it in items:
         p = productos[it["producto_id"]]
         
-        # 👉 PRIORIZAR precio_unit del frontend, sino usar precio del producto
+        # Priorizar precio_unit del frontend, sino usar precio del producto
         precio_unitario = Decimal(str(it.get("precio_unit", p.precio)))
         
         DetPedido.objects.create(
             pedido=pedido, 
             producto=p, 
             cantidad=it["cantidad"], 
-            precio_unit=precio_unitario  # 👈 USAR EL PRECIO CORRECTO
+            precio_unit=precio_unitario
         )
         total += precio_unitario * it["cantidad"]
-        p.reservar(it["cantidad"])  # ← mueve a stock_reservado
+        p.reservar(it["cantidad"])  # mueve a stock_reservado
 
     pedido.total = total
     pedido.save(update_fields=["total"])
 
-    # Crear Alquiler espejo
+    # ============================================
+    # CREAR ALQUILER ESPEJO
+    # ============================================
     alquiler = Alquiler.objects.create(
         pedido=pedido,
         cliente_fk=cliente,
@@ -85,14 +103,21 @@ def crear_pedido_y_alquiler(
         estado="pendiente",
     )
     
-    # 👉 Copiar items del pedido al alquiler con los precios correctos
+    # Copiar items del pedido al alquiler
     for det in pedido.detalles.select_related("producto"):
         DetAlquiler.objects.create(
             alquiler=alquiler,
             producto=det.producto,
             cantidad=det.cantidad,
-            precio_unit=det.precio_unit,  # 👈 YA TIENE EL PRECIO CORRECTO
+            precio_unit=det.precio_unit,
         )
+
+    # ============================================
+    # REGISTRAR SEÑA EN MODELO PAGO
+    # ============================================
+    # Esto ahora se hace desde la vista PedidoCreateView
+    # No se hace aquí para separar responsabilidades
+    # (el service solo crea pedido/alquiler, la vista maneja pagos)
 
     return pedido, alquiler
 
@@ -109,7 +134,6 @@ def cancelar_pedido(pedido_id: int):
     for det in ped.detalles.select_related("producto"):
         det.producto.liberar_reserva(det.cantidad)
 
-    # ✅ Estado coherente con el modelo y frontend
     ped.estado = "cancelado"
     ped.save(update_fields=["estado"])
 
@@ -138,7 +162,7 @@ def entregar_alquiler(alquiler_id: int):
     alq.estado = "entregado"
     alq.save(update_fields=["estado"])
 
-    # (Opcional) actualizar estado del pedido si aplica
+    # Actualizar estado del pedido
     if alq.pedido and alq.pedido.estado in ("pendiente", "confirmado"):
         alq.pedido.estado = "entregado"
         alq.pedido.save(update_fields=["estado"])
